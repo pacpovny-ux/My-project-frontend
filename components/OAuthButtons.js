@@ -12,12 +12,34 @@ export default function OAuthButtons({ onError }) {
   const box = useRef(null);
   const [busy, setBusy] = useState(false);
 
+  // Keep the latest onError without re-running the effect on every render.
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
   useEffect(() => {
     if (!CLIENT_ID || !box.current) return;
+    const el = box.current;
     let cancelled = false;
+    let lastWidth = 0;
+    let frame = 0;
+
+    const draw = () => {
+      if (cancelled || !window.google?.accounts?.id) return;
+      const width = Math.round(Math.max(200, Math.min(400, el.clientWidth)));
+      if (el.clientWidth === 0 || width === lastWidth) return;
+      lastWidth = width;
+      el.innerHTML = "";
+      window.google.accounts.id.renderButton(el, {
+        theme: resolvedTheme === "dark" ? "filled_black" : "outline",
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        width,
+      });
+    };
 
     const init = () => {
-      if (cancelled || !window.google?.accounts?.id || !box.current) return;
+      if (cancelled || !window.google?.accounts?.id) return;
       window.google.accounts.id.initialize({
         client_id: CLIENT_ID,
         callback: async (resp) => {
@@ -27,38 +49,42 @@ export default function OAuthButtons({ onError }) {
             router.push("/dashboard");
           } catch (err) {
             setBusy(false);
-            onError?.(err.message);
+            onErrorRef.current?.(err.message);
           }
         },
       });
-      box.current.innerHTML = "";
-      window.google.accounts.id.renderButton(box.current, {
-        theme: resolvedTheme === "dark" ? "filled_black" : "outline",
-        size: "large",
-        text: "continue_with",
-        shape: "rectangular",
-        width: Math.min(400, box.current.offsetWidth || 360),
-      });
+      draw();
     };
 
+    // Redraw the button when the container changes size (rotate phone, resize window).
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(draw);
+    });
+    ro.observe(el);
+
+    let script = null;
     if (window.google?.accounts?.id) {
       init();
-      return () => { cancelled = true; };
+    } else {
+      script = document.querySelector(`script[src="${GSI_SRC}"]`);
+      if (!script) {
+        script = document.createElement("script");
+        script.src = GSI_SRC;
+        script.async = true;
+        script.defer = true;
+        document.head.appendChild(script);
+      }
+      script.addEventListener("load", init);
     }
-    let script = document.querySelector(`script[src="${GSI_SRC}"]`);
-    if (!script) {
-      script = document.createElement("script");
-      script.src = GSI_SRC;
-      script.async = true;
-      script.defer = true;
-      document.head.appendChild(script);
-    }
-    script.addEventListener("load", init);
+
     return () => {
       cancelled = true;
-      script.removeEventListener("load", init);
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+      script?.removeEventListener("load", init);
     };
-  }, [googleLogin, resolvedTheme, router, onError]);
+  }, [googleLogin, resolvedTheme, router]);
 
   if (!CLIENT_ID) {
     return (
@@ -68,8 +94,8 @@ export default function OAuthButtons({ onError }) {
     );
   }
   return (
-    <div className={busy ? "pointer-events-none opacity-60" : ""} aria-busy={busy}>
-      <div ref={box} className="flex min-h-[44px] w-full justify-center" />
+    <div className={`w-full ${busy ? "pointer-events-none opacity-60" : ""}`} aria-busy={busy}>
+      <div ref={box} className="flex w-full justify-center overflow-visible" style={{ minHeight: 44 }} />
     </div>
   );
 }
