@@ -30,7 +30,7 @@ export default function OAuthButtons({ onError }) {
       lastWidth = width;
       el.innerHTML = "";
       window.google.accounts.id.renderButton(el, {
-        theme: resolvedTheme === "dark" ? "filled_black" : "outline",
+        theme: "outline",
         size: "large",
         text: "continue_with",
         shape: "rectangular",
@@ -95,7 +95,7 @@ export default function OAuthButtons({ onError }) {
   }
   return (
     <div className={`w-full ${busy ? "pointer-events-none opacity-60" : ""}`} aria-busy={busy}>
-      <div ref={box} className="flex w-full justify-center overflow-visible" style={{ minHeight: 44 }} />
+      <div ref={box} className="flex w-full items-center justify-center overflow-visible" style={{ minHeight: 44, colorScheme: "light" }} />
     </div>
   );
 }
