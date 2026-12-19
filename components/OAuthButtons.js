@@ -95,7 +95,7 @@ export default function OAuthButtons({ onError }) {
   }
   return (
     <div className={`w-full ${busy ? "pointer-events-none opacity-60" : ""}`} aria-busy={busy}>
-      <div ref={box} className="flex w-48 items-center justify-center overflow-visible" style={{ minHeight: 100, colorScheme: "light" }} />
+      <div ref={box} className="flex w-full items-center justify-center overflow-visible" style={{ minHeight: 44, colorScheme: "light" }} />
     </div>
   );
 }
