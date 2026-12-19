@@ -45,8 +45,6 @@ export default function SignupPage() {
 
   return (
     <AuthShell>
-      <div className="flex flex-col items-center ">
-        <div>
       <h2 className="text-2xl font-semibold tracking-tight">Create your account</h2>
       <p className="mt-1.5 text-sm text-muted">Start organizing your work in under a minute.</p>
       <div className="card mt-8 p-6">
@@ -92,9 +90,7 @@ export default function SignupPage() {
       </div>
       <p className="mt-6 text-center text-sm text-muted">
         Already have an account? <Link href="/login" className="font-medium text-accent hover:underline dark:text-indigo-300">Sign in</Link>
-      </p></div>
-      <footer className="flex">Made with <img className="h-7 w-7" src="./kk.png" alt="" /> @Raunak</footer>
-      </div>
+      </p>
     </AuthShell>
   );
 }
