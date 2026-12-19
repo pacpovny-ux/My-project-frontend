@@ -1,6 +1,6 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { todayStr } from "@/lib/utils";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { fmt, todayStr } from "@/lib/utils";
 import { api, clearSession, hasSession, refreshSession, request } from "@/lib/api";
 
 const Ctx = createContext(null);
@@ -30,6 +30,28 @@ const applyPatch = (t, patch) => {
   return next;
 };
 
+// ---- API <-> UI shape mapping ----
+const toLocalDay = (iso) => (iso ? fmt(new Date(iso)) : null);
+const fromApi = (t) => ({
+  id: t.id,
+  title: t.title,
+  description: t.description || "",
+  category: t.category,
+  priority: t.priority,
+  status: t.status === "in_progress" ? "in-progress" : t.status,
+  dueDate: t.dueDate ? t.dueDate.slice(0, 10) : "",
+  completedAt: toLocalDay(t.completedAt),
+  createdAt: toLocalDay(t.createdAt),
+});
+const TASK_FIELDS = ["title", "description", "category", "priority", "status", "dueDate"];
+const toApi = (patch) => {
+  const out = {};
+  for (const k of TASK_FIELDS) if (k in patch) out[k] = patch[k];
+  if (out.status === "in-progress") out.status = "in_progress";
+  if ("dueDate" in out) out.dueDate = out.dueDate || null;
+  return out;
+};
+
 export function AppProvider({ children }) {
   const [ready, setReady] = useState(false);
   const [tasks, setTasks] = useState([]);
@@ -41,6 +63,11 @@ export function AppProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const [modal, setModal] = useState(null);
   const [search, setSearch] = useState("");
+  const [tasksReady, setTasksReady] = useState(false);
+  const [syncTick, setSyncTick] = useState(0);
+  const tasksRef = useRef([]);
+  tasksRef.current = tasks;
+  const bump = useCallback(() => setSyncTick((n) => n + 1), []);
 
   // Apply the profile (and saved preferences) returned by the server.
   const applyServerUser = useCallback((u) => {
@@ -61,7 +88,7 @@ export function AppProvider({ children }) {
 
   // Hydrate from localStorage, then restore the session from the refresh cookie.
   useEffect(() => {
-    setTasks(read(localStorage, K.tasks, null) ?? []);
+    localStorage.removeItem(K.tasks); // tasks now live in MongoDB
     setThemeState(localStorage.getItem(K.theme) || "system");
     setDensityState(localStorage.getItem(K.density) || "comfortable");
     setPrefsState(read(localStorage, K.prefs, { emailDigest: true, dueReminders: true }));
@@ -70,10 +97,6 @@ export function AppProvider({ children }) {
       .catch(() => {})
       .finally(() => setReady(true));
   }, [applyServerUser]);
-
-  useEffect(() => {
-    if (ready) localStorage.setItem(K.tasks, JSON.stringify(tasks));
-  }, [tasks, ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -147,60 +170,130 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  // Tasks
+  // Load this user's tasks from the API whenever the signed-in user changes.
+  useEffect(() => {
+    if (!ready) return;
+    if (!user) {
+      setTasks([]);
+      setTasksReady(false);
+      return;
+    }
+    let cancelled = false;
+    setTasksReady(false);
+    (async () => {
+      try {
+        const all = [];
+        for (let page = 1; ; page++) {
+          const d = await request(`/tasks?limit=500&page=${page}`);
+          all.push(...d.tasks);
+          if (all.length >= d.pagination.total || d.tasks.length === 0) break;
+        }
+        if (!cancelled) setTasks(all.map(fromApi));
+      } catch (err) {
+        if (!cancelled) toast(err.message || "Could not load tasks", "error");
+      } finally {
+        if (!cancelled) {
+          setTasksReady(true);
+          bump();
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, user?.id, toast, bump]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Tasks (saved through the API; the UI updates first and rolls back on failure)
   const addTask = useCallback(
-    (data) => {
-      const task = applyPatch(
-        { id: uid(), createdAt: todayStr(), completedAt: null, status: "todo", ...data },
-        {}
-      );
-      if (task.status === "done") task.completedAt = todayStr();
-      setTasks((t) => [task, ...t]);
-      toast("Task created");
+    async (data) => {
+      try {
+        const d = await request("/tasks", { method: "POST", body: toApi(data) });
+        setTasks((t) => [fromApi(d.task), ...t]);
+        toast("Task created");
+        bump();
+        return true;
+      } catch (err) {
+        toast(err.message, "error");
+        return false;
+      }
     },
-    [toast]
+    [toast, bump]
   );
   const updateTask = useCallback(
-    (id, patch, opts = {}) => {
+    async (id, patch, opts = {}) => {
+      const prev = tasksRef.current.find((x) => x.id === id);
       setTasks((t) => t.map((x) => (x.id === id ? applyPatch(x, patch) : x)));
-      if (!opts.silent) toast("Task updated");
+      try {
+        const d = await request(`/tasks/${id}`, { method: "PATCH", body: toApi(patch) });
+        setTasks((t) => t.map((x) => (x.id === id ? fromApi(d.task) : x)));
+        if (!opts.silent) toast("Task updated");
+        bump();
+        return true;
+      } catch (err) {
+        if (prev) setTasks((t) => t.map((x) => (x.id === id ? prev : x)));
+        toast(err.message, "error");
+        return false;
+      }
     },
-    [toast]
+    [toast, bump]
   );
   const toggleTask = useCallback(
-    (id) => {
-      let nowDone = false;
-      setTasks((t) =>
-        t.map((x) => {
-          if (x.id !== id) return x;
-          nowDone = x.status !== "done";
-          return applyPatch(x, { status: nowDone ? "done" : "todo" });
-        })
-      );
-      toast(nowDone ? "Task completed" : "Task reopened");
+    async (id) => {
+      const cur = tasksRef.current.find((x) => x.id === id);
+      if (!cur) return;
+      const nowDone = cur.status !== "done";
+      if (await updateTask(id, { status: nowDone ? "done" : "todo" }, { silent: true })) {
+        toast(nowDone ? "Task completed" : "Task reopened");
+      }
     },
-    [toast]
+    [updateTask, toast]
   );
   const deleteTask = useCallback(
-    (id) => {
+    async (id) => {
+      const prev = tasksRef.current.find((x) => x.id === id);
       setTasks((t) => t.filter((x) => x.id !== id));
-      toast("Task deleted", "error");
+      try {
+        await request(`/tasks/${id}`, { method: "DELETE" });
+        toast("Task deleted", "error");
+        bump();
+      } catch (err) {
+        if (prev) setTasks((t) => [prev, ...t]);
+        toast(err.message, "error");
+      }
+    },
+    [toast, bump]
+  );
+  const runBulk = useCallback(
+    async (action, ids) => {
+      try {
+        for (let i = 0; i < ids.length; i += 200) {
+          await request("/tasks/bulk", { method: "PATCH", body: { action, ids: ids.slice(i, i + 200) } });
+        }
+        return true;
+      } catch (err) {
+        toast(err.message, "error");
+        return false;
+      }
     },
     [toast]
   );
   const bulkComplete = useCallback(
-    (ids) => {
+    async (ids) => {
+      if (!(await runBulk("complete", ids))) return;
       setTasks((t) => t.map((x) => (ids.includes(x.id) ? applyPatch(x, { status: "done" }) : x)));
       toast(`${ids.length} ${ids.length === 1 ? "task" : "tasks"} marked as completed`);
+      bump();
     },
-    [toast]
+    [runBulk, toast, bump]
   );
   const bulkDelete = useCallback(
-    (ids) => {
+    async (ids) => {
+      if (!(await runBulk("delete", ids))) return;
       setTasks((t) => t.filter((x) => !ids.includes(x.id)));
       toast(`${ids.length} ${ids.length === 1 ? "task" : "tasks"} deleted`, "error");
+      bump();
     },
-    [toast]
+    [runBulk, toast, bump]
   );
 
   const openTaskModal = useCallback((task = null, defaults = {}) => setModal({ task, defaults }), []);
@@ -208,12 +301,12 @@ export function AppProvider({ children }) {
 
   const value = useMemo(
     () => ({
-      ready, tasks, user, theme, resolvedTheme, density, prefs, toasts, modal, search,
+      ready, tasks, tasksReady, syncTick, user, theme, resolvedTheme, density, prefs, toasts, modal, search,
       setSearch, setTheme, setDensity, setPrefs, login, register, googleLogin, updateUser, logout,
       addTask, updateTask, toggleTask, deleteTask, bulkComplete, bulkDelete,
       openTaskModal, closeModal, toast, dismissToast,
     }),
-    [ready, tasks, user, theme, resolvedTheme, density, prefs, toasts, modal, search,
+    [ready, tasks, tasksReady, syncTick, user, theme, resolvedTheme, density, prefs, toasts, modal, search,
      setTheme, setDensity, setPrefs, login, register, googleLogin, updateUser, logout, addTask, updateTask,
      toggleTask, deleteTask, bulkComplete, bulkDelete, openTaskModal, closeModal, toast, dismissToast]
   );

@@ -1,8 +1,9 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, ArrowDownUp, CheckCircle2, ClipboardList, Loader, Plus, TrendingUp } from "lucide-react";
 import { useApp } from "@/context/AppContext";
+import { request } from "@/lib/api";
 import { addDays, cn, parseDate, PRIORITY_ORDER, todayStr } from "@/lib/utils";
 import TaskRow from "@/components/TaskRow";
 
@@ -30,29 +31,48 @@ function StatCard({ icon: Icon, label, value, trend, tone, i }) {
 }
 
 export default function DashboardPage() {
-  const { tasks, user, search, openTaskModal } = useApp();
+  const { tasks, user, search, openTaskModal, syncTick } = useApp();
   const [filter, setFilter] = useState("All");
   const [sort, setSort] = useState("dueDate");
   const today = todayStr();
+  const [server, setServer] = useState(null);
+
+  // KPI numbers and the weekly chart come from the API; local values show until they arrive.
+  useEffect(() => {
+    let cancelled = false;
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    request(`/tasks/stats?tz=${encodeURIComponent(tz)}`)
+      .then((d) => !cancelled && setServer(d))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [syncTick]);
 
   const stats = useMemo(() => {
     const open = tasks.filter((t) => t.status !== "done").length;
-    const doneToday = tasks.filter((t) => t.completedAt === today).length;
-    const inProgress = tasks.filter((t) => t.status === "in-progress").length;
-    const overdue = tasks.filter((t) => t.status !== "done" && t.dueDate && t.dueDate < today).length;
-    return { total: tasks.length, open, doneToday, inProgress, overdue };
-  }, [tasks, today]);
+    const local = {
+      total: tasks.length,
+      open,
+      doneToday: tasks.filter((t) => t.completedAt === today).length,
+      inProgress: tasks.filter((t) => t.status === "in-progress").length,
+      overdue: tasks.filter((t) => t.status !== "done" && t.dueDate && t.dueDate < today).length,
+    };
+    if (!server) return local;
+    return { ...local, total: server.total, doneToday: server.completedToday, inProgress: server.inProgress, overdue: server.overdue };
+  }, [tasks, today, server]);
 
   const week = useMemo(() => {
-    const days = Array.from({ length: 7 }, (_, i) => addDays(i - 6));
-    const data = days.map((d) => ({
-      d,
-      label: parseDate(d).toLocaleDateString(undefined, { weekday: "short" }),
-      n: tasks.filter((t) => t.completedAt === d).length,
-    }));
-    const total = data.reduce((s, x) => s + x.n, 0);
+    const data = server
+      ? server.weekly.map((w) => ({ d: w.date, label: parseDate(w.date).toLocaleDateString(undefined, { weekday: "short" }), n: w.count }))
+      : Array.from({ length: 7 }, (_, i) => addDays(i - 6)).map((d) => ({
+          d,
+          label: parseDate(d).toLocaleDateString(undefined, { weekday: "short" }),
+          n: tasks.filter((t) => t.completedAt === d).length,
+        }));
+    const total = data.reduce((sum, x) => sum + x.n, 0);
     return { data, total, max: Math.max(1, ...data.map((x) => x.n)) };
-  }, [tasks]);
+  }, [tasks, server]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();

@@ -17,6 +17,7 @@ function ModalInner({ task, defaults, onClose }) {
     ...(task ? {} : defaults),
   }));
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   useEffect(() => {
@@ -25,12 +26,14 @@ function ModalInner({ task, defaults, onClose }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     if (!form.title.trim()) return setError("Give the task a title.");
     const data = { ...form, title: form.title.trim(), description: form.description.trim() };
-    task ? updateTask(task.id, data) : addTask(data);
-    onClose();
+    setSaving(true);
+    const ok = task ? await updateTask(task.id, data) : await addTask(data);
+    setSaving(false);
+    if (ok) onClose();
   };
 
   return (
@@ -88,7 +91,7 @@ function ModalInner({ task, defaults, onClose }) {
         </div>
         <div className="flex justify-end gap-2 border-t px-5 py-4">
           <button type="button" onClick={onClose} className="btn btn-ghost">Cancel</button>
-          <button type="submit" className="btn btn-primary">{task ? "Save changes" : "Create task"}</button>
+          <button type="submit" disabled={saving} className="btn btn-primary">{task ? "Save changes" : "Create task"}</button>
         </div>
       </motion.form>
     </motion.div>
