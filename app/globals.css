@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --canvas: 248 250 252;
+  --card: 255 255 255;
+  --line: 226 232 240;
+  --ink: 15 23 42;
+  --muted: 100 116 139;
+  --soft: 241 245 249;
+}
+.dark {
+  --canvas: 11 17 32;
+  --card: 17 24 39;
+  --line: 30 41 59;
+  --ink: 248 250 252;
+  --muted: 148 163 184;
+  --soft: 30 41 59;
+  color-scheme: dark;
+}
+
+body { background: rgb(var(--canvas)); color: rgb(var(--ink)); -webkit-font-smoothing: antialiased; }
+
+@layer components {
+  .card { @apply rounded-xl border bg-card shadow-soft; }
+  .input { @apply w-full rounded-lg border bg-card px-3 py-2 text-sm text-ink outline-none transition placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent/30; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply bg-accent text-white shadow-sm hover:bg-accent-hover; }
+  .btn-ghost { @apply border bg-card text-ink hover:bg-soft; }
+  .btn-danger { @apply bg-rose-600 text-white hover:bg-rose-700; }
+  .icon-btn { @apply inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted transition hover:bg-soft hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60; }
+  .row-pad { padding-block: 0.875rem; }
+}
+[data-density="compact"] .row-pad { padding-block: 0.4rem; }
+[data-density="compact"] .kpi { padding: 0.75rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
